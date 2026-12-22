@@ -265,6 +265,19 @@ const ROOMS = [
   { id: 'golden-lion',     name: 'Golden Lion' },
   { id: 'amministrazione', name: 'Amministrazione', locked: true },
 ];
+function readTurn() {
+  try {
+    const m = /^#turn=([^:]+):(.+)$/.exec(decodeURIComponent(location.hash));
+    if (m) { localStorage.setItem('wt:turn', JSON.stringify({ u: m[1], p: m[2] })); history.replaceState(null, '', location.pathname + location.search); }
+  } catch (e) {}
+  try { const t = JSON.parse(localStorage.getItem('wt:turn') || 'null'); return t && t.u && t.p ? t : null; } catch (e) { return null; }
+}
+const TURN_SAVED = readTurn();
+const TURN = TURN_SAVED ? [{
+  urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'],
+  username: TURN_SAVED.u, credential: TURN_SAVED.p,
+}] : null;
+
 const $ = (s) => document.querySelector(s);
 const framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
 const DEMO = framed || !window.Trystero || !window.RTCPeerConnection || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia;
@@ -647,6 +660,7 @@ async function enterRoom(r, pin) {
   if (S.room !== r) { if (mic) { mic.close(); mic = null; } return; }
 
   const cfg = { appId: APP_ID };
+  if (TURN) cfg.turnConfig = TURN;
   if (pin) cfg.password = pin;
   const prevTalk = new Map();
   main = joinChannel(r.id, cfg, {
@@ -666,21 +680,31 @@ async function enterRoom(r, pin) {
   const t0 = Date.now();
   const diag = () => {
     if (!main) return;
-    let open = 0;
-    main.links.forEach((l) => { try { Object.values(l.st.sockets()).forEach((w) => { if (w.readyState === 1) open++; }); } catch (e) {} });
-    const el = $('#diag');
+    const parts = []; let open = 0;
+    main.links.forEach((l) => {
+      let o = 0, t = 0;
+      try { Object.values(l.st.sockets()).forEach((w) => { t++; if (w.readyState === 1) o++; }); } catch (e) {}
+      open += o; parts.push(l.key + ' ' + o + '/' + t);
+    });
     const friends = main.friendCount();
-    let t = 'Rete: ' + open + ' server di collegamento raggiunti · ' + friends + ' collegati';
-    if (open === 0 && Date.now() - t0 > 6000) t += '. Nessun server raggiungibile: controlla la connessione o prova un\'altra rete.';
-    else if (friends === 0 && Date.now() - t0 > 20000) t += '. Gli altri devono essere nella stessa stanza e aver aperto lo stesso link.';
-    el.textContent = t; el.hidden = false;
+    const errs = Array.from(main.errors.entries()).filter(([k]) => k !== 'room-full');
+    const linkFail = errs.some(([k]) => k === 'peer-connect-failed' || k === 'handshake-failed');
+    const age = Date.now() - t0;
+    let t = 'Server: ' + parts.join(' · ') + ' — collegati: ' + friends + (TURN ? ' — TURN attivo' : '');
+    if (errs.length) t += ' — problemi: ' + errs.map(([k, n]) => k + '×' + n).join(', ');
+    if (friends === 0) {
+      if (open === 0 && age > 6000) t += '. Nessun server raggiungibile: prova un\'altra rete.';
+      else if (linkFail) t += '. Vi siete trovati ma la rete blocca il collegamento diretto (tipico dei dati mobili): serve un server TURN.';
+      else if (age > 20000) t += '. Server raggiunti ma nessun amico: controllate di essere nella stessa stanza con la stessa versione della pagina.';
+    }
+    const el = $('#diag'); el.textContent = t; el.hidden = false;
   };
   diag(); diagTimer = setInterval(diag, 2000);
 }
 
 /* Una stanza = lo stesso canale aperto su tre servizi di collegamento, con le voci unite. */
 function joinChannel(roomId, cfg, o) {
-  const ch = { id: roomId, links: [], sentVia: new Map(), prev: new Map(), profile: { ...o.profile } };
+  const ch = { id: roomId, links: [], sentVia: new Map(), prev: new Map(), errors: new Map(), profile: { ...o.profile } };
   const sendVoice = (uid) => {
     const stream = o.getStream && o.getStream();
     if (!stream || ch.sentVia.has(uid)) return;
@@ -709,7 +733,7 @@ function joinChannel(roomId, cfg, o) {
         changed();
       });
       rm.onPeerStream((stream, { userId }) => o.bank.attach(userId, stream, l.key));
-      rm.onError((err) => { if (o.onError) o.onError(err); });
+      rm.onError((err) => { const k = (err && err.code) || 'errore'; ch.errors.set(k, (ch.errors.get(k) || 0) + 1); if (o.onError) o.onError(err); });
       return l;
     } catch (e) { return null; }
   }).filter(Boolean);
@@ -727,6 +751,7 @@ function joinChannel(roomId, cfg, o) {
     });
     return Array.from(merged.values());
   };
+  ch.errorsMap = ch.errors;
   ch.friendCount = () => { const u = new Set(); ch.links.forEach((l) => l.users.forEach((x) => u.add(x))); return u.size; };
   ch.setProfile = (patch) => {
     Object.assign(ch.profile, patch);
@@ -830,7 +855,7 @@ function startAdmin(pin) {
     if (!DEMO) {
       st.bank = makeBank(true);
       st.chan = mic ? mic.makeChannel() : null;
-      st.ch = joinChannel(r.id, { appId: APP_ID }, {
+      st.ch = joinChannel(r.id, TURN ? { appId: APP_ID, turnConfig: TURN } : { appId: APP_ID }, {
         profile: { name: 'Amministrazione', talking: false, hidden: true, listening: false },
         getStream: () => st.chan && st.chan.stream,
         bank: st.bank,
