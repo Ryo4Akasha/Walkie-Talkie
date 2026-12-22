@@ -290,6 +290,15 @@
       <!-- ================================================================= -->
       <div class="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 flex flex-col items-center justify-between gap-5 shadow-2xl">
 
+        <!-- Banner sblocco audio (compare solo se il browser blocca l'autoplay) -->
+        <button
+          id="btn-unlock-audio"
+          type="button"
+          class="hidden w-full px-4 py-3 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer animate-pulse"
+        >
+          <span>🔊 Audio bloccato dal browser — Tocca qui per sentire gli altri</span>
+        </button>
+
         <!-- Banner Stato Trasmissione / Ricezione -->
         <div id="tx-status-banner" class="w-full rounded-2xl bg-slate-950/90 border border-slate-800 px-4 py-3 flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -462,8 +471,8 @@
   <!-- ===================================================================== -->
   <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md flex flex-col gap-2 pointer-events-none"></div>
 
-  <!-- Contenitore nascosto per gli elementi audio WebRTC dei peer remoti -->
-  <div id="remote-audio-container" class="hidden"></div>
+  <!-- Contenitore accessibile (non display:none per evitare blocchi audio su iOS/Android) -->
+  <div id="remote-audio-container" class="sr-only" aria-hidden="true"></div>
 
   <!-- ===================================================================== -->
   <!-- LOGICA APPLICATIVA COMPLETA (RETE CLOUD + WEBRTC + AUDIO DSP + ADMIN) -->
@@ -479,24 +488,24 @@
       { id: "golden_lion",     name: "GOLDEN LION",     ch: "CH-04", protected: false, accent: "yellow" },
       { id: "amministrazione", name: "AMMINISTRAZIONE", ch: "CH-05", protected: true,  accent: "amber" }
     ];
-
-    const MONITORED_ROOMS = ROOMS.filter(r => r.id !== "amministrazione");
-    const ADMIN_PASSWORD = "001122";
-
-    // Broker MQTT over WebSockets gratuiti sempre online 24/7 (failover automatico EMQX -> HiveMQ)
-    const MQTT_TOPIC = "radiocom/ptt/gruppo_7k9m2x4v/signal";
-    const MQTT_BROKERS = [
-      { name: "EMQX",   url: "wss://broker.emqx.io:8084/mqtt" },
-      { name: "HiveMQ", url: "wss://broker.hivemq.com:8884/mqtt" }
-    ];
-
-    // Server STUN pubblici gratuiti per l'audio peer-to-peer WebRTC
+    // Server STUN + TURN pubblici gratuiti per far passare la voce anche tra 4G/5G e Wi-Fi
     const RTC_CONFIG = {
       iceServers: [
         { urls: "stun:stun.l.google.com:19302" },
         { urls: "stun:stun1.l.google.com:19302" },
-        { urls: "stun:stun2.l.google.com:19302" }
-      ]
+        { urls: "stun:stun.relay.metered.ca:80" },
+        {
+          urls: "turn:global.relay.metered.ca:80",
+          username: "e8dd65b92f62d4f0a4e8c0b4",
+          credential: "uWdWNmkhvyqTWqqc"
+        },
+        {
+          urls: "turn:global.relay.metered.ca:443?transport=tcp",
+          username: "e8dd65b92f62d4f0a4e8c0b4",
+          credential: "uWdWNmkhvyqTWqqc"
+        }
+      ],
+      iceCandidatePoolSize: 4
     };
 
     // Identificativo univoco per questa sessione/dispositivo
@@ -566,6 +575,7 @@
       btnAdminListenAll: document.getElementById("btn-admin-listen-all"),
       btnAdminListenAllText: document.getElementById("btn-admin-listen-all-text"),
       adminRoomsGrid: document.getElementById("admin-rooms-grid"),
+      btnUnlockAudio: document.getElementById("btn-unlock-audio"),
       txStatusBanner: document.getElementById("tx-status-banner"),
       txLed: document.getElementById("tx-led"),
       txStatusText: document.getElementById("tx-status-text"),
@@ -675,6 +685,23 @@
         if (changed) {
           updateRemoteAudioVolumes();
           refreshAllUi();
+        }
+        // Verifica connessioni WebRTC bloccate e ritenta automaticamente
+        if (state.currentRoom) {
+          for (const [peerId, peer] of state.peers.entries()) {
+            if (!shouldConnectToPeer(peer)) continue;
+            const conn = state.rtcConnections.get(peerId);
+            if (!conn) {
+              syncWebRTCPeers();
+            } else if (
+              myId < peerId &&
+              conn.pc.signalingState === "stable" &&
+              (conn.pc.iceConnectionState === "new" || conn.pc.iceConnectionState === "failed")
+            ) {
+              createAndSendOffer(peerId);
+            }
+          }
+          updatePeersBadge();
         }
       }, 4000);
 
@@ -1024,56 +1051,14 @@
       }
 
       applyAudioRoutingGains();
-    }
-
-    function applyAudioRoutingGains(openDelaySec = 0) {
-      if (!audioEngine.ctx || !audioEngine.micReady) return;
-      const now = audioEngine.ctx.currentTime;
-      const startAt = now + openDelaySec;
-
-      // Apri il guadagno SOLO verso la stanza target con rampa morbida anti-click
-      for (const [roomId, gainNode] of audioEngine.roomGainNodes.entries()) {
-        const isTarget = state.talkingTargetRoom === roomId;
-        gainNode.gain.cancelScheduledValues(now);
-        gainNode.gain.setTargetAtTime(isTarget ? 1.0 : 0.0, isTarget ? startAt : now, 0.02);
-      }
-
-      // Loopback Test Microfono attivo solo mentre stiamo trasmettendo
-      if (audioEngine.monitorGain) {
-        const monVal = state.monitorSelf && state.talkingTargetRoom ? 0.85 : 0.0;
-        audioEngine.monitorGain.gain.cancelScheduledValues(now);
-        audioEngine.monitorGain.gain.setTargetAtTime(monVal, monVal > 0 ? startAt : now, 0.02);
-      }
-    }
-
-    function startVuMeterLoop() {
-      if (audioEngine.vuFrameId) cancelAnimationFrame(audioEngine.vuFrameId);
-      const dataArray = new Uint8Array(audioEngine.analyser.frequencyBinCount);
-
-      function tick() {
-        audioEngine.vuFrameId = requestAnimationFrame(tick);
-        if (!state.talkingTargetRoom || !audioEngine.analyser) {
-          el.vuMeterBar.style.width = "0%";
-          return;
-        }
-        audioEngine.analyser.getByteTimeDomainData(dataArray);
-        let sumSquares = 0;
-        for (let i = 0; i < dataArray.length; i++) {
-          const norm = (dataArray[i] - 128) / 128;
-          sumSquares += norm * norm;
-        }
-        const rms = Math.sqrt(sumSquares / dataArray.length);
-        const pct = Math.min(100, Math.round(rms * 380));
-        el.vuMeterBar.style.width = pct + "%";
-
-        // Noise Gate morbido quando DSP è attivo: apre istantaneamente sulla voce, attenua il rumore in pausa
+        // Noise Gate morbido quando DSP è attivo: soglia sensibile per non tagliare voci basse
         if (state.dspEnabled && audioEngine.gateGain && audioEngine.ctx) {
           const nowMs = performance.now();
-          if (rms > 0.014) {
-            audioEngine.gateOpenUntil = nowMs + 280;
+          if (rms > 0.006) {
+            audioEngine.gateOpenUntil = nowMs + 450;
           }
-          const targetGate = nowMs < audioEngine.gateOpenUntil ? 1.0 : 0.12;
-          const timeConst = targetGate > 0.5 ? 0.012 : 0.09;
+          const targetGate = nowMs < audioEngine.gateOpenUntil ? 1.0 : 0.35;
+          const timeConst = targetGate > 0.5 ? 0.01 : 0.1;
           audioEngine.gateGain.gain.setTargetAtTime(targetGate, audioEngine.ctx.currentTime, timeConst);
         }
       }
@@ -1083,6 +1068,49 @@
     /* =======================================================================
      * 7. CONNETTIVITÀ WEBRTC PEER-TO-PEER (OPUS HD + TRANSCEIVER STABILE)
      * ======================================================================= */
+    function unlockAllRemoteAudio() {
+      initAudioContextIfNeeded();
+      let anyBlocked = false;
+      const promises = [];
+      for (const conn of state.rtcConnections.values()) {
+        if (conn.audioEl && conn.audioEl.srcObject) {
+          const p = conn.audioEl.play().catch(() => {
+            anyBlocked = true;
+          });
+          promises.push(p);
+        }
+      }
+      Promise.all(promises).then(() => {
+        if (!anyBlocked && el.btnUnlockAudio) {
+          el.btnUnlockAudio.classList.add("hidden");
+        }
+      });
+    }
+
+    function updatePeersBadge() {
+      if (!state.currentRoom || !el.peersBadge) return;
+      let expected = 0;
+      let connected = 0;
+      for (const [peerId, peer] of state.peers.entries()) {
+        if (!shouldConnectToPeer(peer)) continue;
+        expected++;
+        const conn = state.rtcConnections.get(peerId);
+        if (conn && (conn.pc.iceConnectionState === "connected" || conn.pc.iceConnectionState === "completed")) {
+          connected++;
+        }
+      }
+      if (expected === 0) {
+        el.peersBadge.textContent = "● In attesa di altri operatori";
+        el.peersBadge.className = "text-xs font-mono text-slate-400";
+      } else if (connected === expected) {
+        el.peersBadge.textContent = `● Audio P2P: ${connected}/${expected} connesso`;
+        el.peersBadge.className = "text-xs font-mono text-emerald-400";
+      } else {
+        el.peersBadge.textContent = `● Audio P2P: ${connected}/${expected} (connessione...)`;
+        el.peersBadge.className = "text-xs font-mono text-amber-400";
+      }
+    }
+
     function optimizeOpusSdp(sdp) {
       if (!sdp) return sdp;
       const lines = sdp.split("\r\n");
@@ -1174,9 +1202,13 @@
           audioEl.srcObject = remoteStream;
         }
         updateRemoteAudioVolumes();
-        if (audioEl.paused) {
-          audioEl.play().catch(() => {});
-        }
+        audioEl.play().then(() => {
+          if (el.btnUnlockAudio) el.btnUnlockAudio.classList.add("hidden");
+        }).catch(() => {
+          // Il browser ha bloccato l'autoplay: mostra il pulsante per sbloccare l'audio con 1 tocco
+          if (el.btnUnlockAudio) el.btnUnlockAudio.classList.remove("hidden");
+        });
+        updatePeersBadge();
       };
 
       pc.onicecandidate = (event) => {
@@ -1186,7 +1218,15 @@
       };
 
       pc.oniceconnectionstatechange = () => {
-        if (pc.iceConnectionState === "disconnected" && myId < peerId) {
+        updatePeersBadge();
+        if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+          updateRemoteAudioVolumes();
+          if (audioEl.srcObject && audioEl.paused) {
+            audioEl.play().catch(() => {
+              if (el.btnUnlockAudio) el.btnUnlockAudio.classList.remove("hidden");
+            });
+          }
+        } else if (pc.iceConnectionState === "disconnected" && myId < peerId) {
           // Tentativo automatico di ripristino connessione su cambio rete mobile
           setTimeout(() => {
             if (pc.iceConnectionState === "disconnected" && typeof pc.restartIce === "function") {
@@ -1198,6 +1238,7 @@
       };
 
       pc.onconnectionstatechange = () => {
+        updatePeersBadge();
         if (pc.connectionState === "failed" || pc.connectionState === "closed") {
           closePeerConnection(peerId);
         }
@@ -1237,9 +1278,16 @@
       try {
         conn.makingOffer = true;
         const offer = await conn.pc.createOffer({ offerToReceiveAudio: true });
-        offer.sdp = optimizeOpusSdp(offer.sdp);
-        await conn.pc.setLocalDescription(offer);
-        sendSignal("rtc_offer", peerId, { sdp: conn.pc.localDescription });
+        try {
+          await conn.pc.setLocalDescription({ type: offer.type, sdp: optimizeOpusSdp(offer.sdp) });
+        } catch (_) {
+          // Fallback sicuro se il browser rifiuta la modifica SDP
+          await conn.pc.setLocalDescription(offer);
+        }
+        sendSignal("rtc_offer", peerId, {
+          sdp: conn.pc.localDescription,
+          senderRoom: state.currentRoom
+        });
       } catch (_) {
       } finally {
         conn.makingOffer = false;
@@ -1247,11 +1295,35 @@
     }
 
     async function handleRtcOffer(peerId, data) {
+      if (!state.currentRoom || !data || !data.sdp) return;
+
+      // Aggiorna subito la stanza del mittente per evitare di scartare offerte per presenza in ritardo
+      const existingPeer = state.peers.get(peerId);
+      const effectiveRoom = data.senderRoom || (existingPeer ? existingPeer.room : null);
+      if (effectiveRoom) {
+        if (existingPeer) {
+          existingPeer.room = effectiveRoom;
+          existingPeer.lastSeen = Date.now();
+        } else {
+          state.peers.set(peerId, {
+            id: peerId,
+            name: "Operatore",
+            room: effectiveRoom,
+            talkingRoom: null,
+            lastSeen: Date.now()
+          });
+        }
+      }
+
       const peer = state.peers.get(peerId);
-      if (!state.currentRoom || (peer && !shouldConnectToPeer(peer))) return;
+      if (peer && !shouldConnectToPeer(peer)) return;
 
       const conn = getOrCreatePeerConnection(peerId);
       try {
+        // Se c'è una collisione di offerte simultanee, gestisci in modo sicuro
+        if (conn.pc.signalingState !== "stable") {
+          await conn.pc.setLocalDescription({ type: "rollback" }).catch(() => {});
+        }
         await conn.pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
 
         // Aggiungi eventuali candidati ICE arrivati in anticipo
@@ -1266,8 +1338,11 @@
         }
 
         const answer = await conn.pc.createAnswer();
-        answer.sdp = optimizeOpusSdp(answer.sdp);
-        await conn.pc.setLocalDescription(answer);
+        try {
+          await conn.pc.setLocalDescription({ type: answer.type, sdp: optimizeOpusSdp(answer.sdp) });
+        } catch (_) {
+          await conn.pc.setLocalDescription(answer);
+        }
         sendSignal("rtc_answer", peerId, { sdp: conn.pc.localDescription });
       } catch (_) {}
     }
@@ -1451,6 +1526,7 @@
       const room = getRoomById(roomId);
       if (!room) return;
 
+      // Sblocca subito il contesto audio durante il gesto utente (prima di qualsiasi await!)
       initAudioContextIfNeeded();
       state.currentRoom = roomId;
       state.talkingTargetRoom = null;
@@ -1458,20 +1534,22 @@
 
       el.roomFreqBadge.textContent = room.ch;
       el.activeRoomTitle.textContent = room.name;
+      if (el.btnUnlockAudio) el.btnUnlockAudio.classList.add("hidden");
 
       showScreen("radio");
 
-      // Pre-inizializza il microfono in silenzio (guadagno 0) così la traccia WebRTC è subito pronta senza glitch
+      // Annuncia SUBITO la nostra presenza nella stanza prima di negoziare WebRTC
+      broadcastPresence();
+
+      // Pre-inizializza il microfono in silenzio (guadagno 0) così la traccia WebRTC è subito pronta
       await ensureMicrophoneReady();
 
+      // Richiedi presenza aggiornata a tutti i peer e avvia le connessioni WebRTC
+      broadcastPresence();
       sendSignal("hello", null, {});
       syncWebRTCPeers();
       updateRemoteAudioVolumes();
-
-      // Sblocca la riproduzione audio sui browser mobile (iOS/Android) durante il clic di ingresso
-      for (const conn of state.rtcConnections.values()) {
-        if (conn.audioEl && conn.audioEl.paused) conn.audioEl.play().catch(() => {});
-      }
+      unlockAllRemoteAudio();
 
       refreshAllUi();
       showToast(`Connesso a ${room.name}`, "success");
@@ -1795,6 +1873,7 @@
       el.btnToggleBeep.classList.toggle("border-emerald-500/40", state.rogerBeepEnabled);
       el.btnToggleBeep.classList.toggle("border-slate-800", !state.rogerBeepEnabled);
 
+      updatePeersBadge();
       renderAdminControlPanel();
     }
 
@@ -1876,6 +1955,12 @@
     // Esci dalla stanza
     el.btnLeaveRoom.addEventListener("click", leaveCurrentRoom);
 
+    // Pulsante sblocco audio autoplay
+    el.btnUnlockAudio.addEventListener("click", () => {
+      unlockAllRemoteAudio();
+      showToast("Audio in ricezione attivato!", "success");
+    });
+
     // Pulsante "Ascolta Tutte" nella Centrale Amministrazione
     el.btnAdminListenAll.addEventListener("click", () => {
       initAudioContextIfNeeded();
@@ -1895,6 +1980,7 @@
     // Pulsante centrale PTT / Mani Libere (mouse + touch unificati con Pointer Events)
     el.btnPtt.addEventListener("pointerdown", (e) => {
       e.preventDefault();
+      unlockAllRemoteAudio();
       handlePttPressDown(state.currentRoom);
     });
     el.btnPtt.addEventListener("pointerup", (e) => {
