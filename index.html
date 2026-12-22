@@ -1,0 +1,1742 @@
+<!DOCTYPE html>
+<html lang="it" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RadioCom PTT" />
+  <title>RadioCom — Walkie-Talkie Online</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    input, textarea {
+      user-select: text;
+    }
+    body {
+      background-color: #090d16;
+      background-image:
+        radial-gradient(circle at 15% 15%, rgba(16, 185, 129, 0.08), transparent 35%),
+        radial-gradient(circle at 85% 85%, rgba(56, 189, 248, 0.07), transparent 35%);
+      color: #f1f5f9;
+      overscroll-behavior: none;
+    }
+
+    /* Effetto onda pulsante PTT attivo */
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.75; }
+      70% { transform: scale(1.22); opacity: 0; }
+      100% { transform: scale(1.22); opacity: 0; }
+    }
+    .ptt-ring {
+      position: absolute;
+      inset: -10px;
+      border-radius: 9999px;
+      border: 3px solid #ef4444;
+      pointer-events: none;
+      opacity: 0;
+    }
+    .ptt-transmitting .ptt-ring {
+      animation: pulseRing 1.25s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+
+    /* Stile tattile pulsante centrale */
+    .ptt-btn {
+      background: radial-gradient(circle at 35% 30%, #334155, #1e293b 65%, #0f172a);
+      box-shadow:
+        0 14px 32px rgba(0, 0, 0, 0.6),
+        inset 0 2px 3px rgba(255, 255, 255, 0.14),
+        inset 0 -6px 12px rgba(0, 0, 0, 0.5);
+      transition: transform 0.1s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }
+    .ptt-btn:active,
+    .ptt-transmitting .ptt-btn {
+      transform: scale(0.96);
+    }
+    .ptt-transmitting .ptt-btn {
+      background: radial-gradient(circle at 35% 30%, #f87171, #dc2626 60%, #991b1b);
+      box-shadow:
+        0 0 38px rgba(239, 68, 68, 0.55),
+        inset 0 2px 4px rgba(255, 255, 255, 0.3),
+        inset 0 -6px 14px rgba(127, 29, 29, 0.7);
+    }
+
+    /* Scrollbar sottile */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-emerald-500/30">
+
+  <!-- ===================================================================== -->
+  <!-- HEADER GLOBALE                                                        -->
+  <!-- ===================================================================== -->
+  <header class="w-full border-b border-slate-800/80 bg-slate-950/75 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-950/60">
+          <!-- Icona Radio Walkie-Talkie -->
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.5 3v4M15.5 5v2M7 7h10a2 2 0 012 2v10a2 2 0 01-2 2H7a2 2 0 01-2-2V9a2 2 0 012-2zm2.5 4h5m-5 3h5m-3.5 3h2" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base font-extrabold tracking-tight text-white leading-none">RadioCom <span class="text-emerald-400">PTT</span></h1>
+          <p class="text-[11px] font-mono text-slate-400 mt-0.5">SISTEMA RICETRASMITTENTE ONLINE</p>
+        </div>
+      </div>
+
+      <!-- Indicatore stato rete cloud -->
+      <div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-xs font-medium">
+        <span id="auth-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="auth-status-text" class="text-slate-300 hidden sm:inline">Connessione...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- CONTENITORE PRINCIPALE                                                -->
+  <!-- ===================================================================== -->
+  <main class="flex-1 w-full max-w-3xl mx-auto px-4 py-5 flex flex-col">
+
+    <!-- =================================================================== -->
+    <!-- SCHERMATA 1: LOGIN NOME OPERATORE                                   -->
+    <!-- =================================================================== -->
+    <section id="screen-login" class="my-auto w-full max-w-md mx-auto">
+      <div class="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl">
+        <div class="text-center mb-6">
+          <div class="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mb-4">
+            <svg class="w-8 h-8 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
+            </svg>
+          </div>
+          <h2 class="text-2xl font-extrabold text-white">Identificazione Radio</h2>
+          <p class="text-sm text-slate-400 mt-1.5">Inserisci il tuo nome operatore per accedere alle frequenze online.</p>
+        </div>
+
+        <form id="login-form" class="space-y-4">
+          <div>
+            <label for="operator-name-input" class="block text-xs font-mono uppercase tracking-wider text-slate-400 mb-2">
+              Nome Operatore
+            </label>
+            <input
+              id="operator-name-input"
+              type="text"
+              maxlength="24"
+              autocomplete="off"
+              placeholder="Es. Marco, Noemi, Luca..."
+              class="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/30 text-white placeholder-slate-500 outline-none text-base font-medium transition"
+              required
+            />
+          </div>
+
+          <button
+            type="submit"
+            class="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-bold text-base shadow-lg shadow-emerald-950/60 transition active:scale-[0.98] cursor-pointer"
+          >
+            Accedi alle Stanze →
+          </button>
+        </form>
+
+        <div class="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-center gap-4 text-[11px] text-slate-400 font-mono">
+          <span>● 5 CANALI ATTIVI</span>
+          <span>● FILTRO VOCE DSP</span>
+          <span>● ONLINE 24/7</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SCHERMATA 2: SELEZIONE DELLE 5 STANZE                               -->
+    <!-- =================================================================== -->
+    <section id="screen-rooms" class="hidden space-y-5">
+      <!-- Barra Operatore -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div id="user-avatar-initial" class="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500/25 to-teal-500/25 border border-emerald-500/40 flex items-center justify-center text-emerald-300 font-extrabold text-lg">
+            ?
+          </div>
+          <div>
+            <p class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Operatore Connesso</p>
+            <h2 class="text-lg font-bold text-white leading-tight" id="display-operator-name">---</h2>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button
+            id="btn-share-app"
+            type="button"
+            class="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-300 transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+            </svg>
+            <span>Invita Amici</span>
+          </button>
+          <button
+            id="btn-change-name"
+            type="button"
+            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer"
+          >
+            Cambia Nome
+          </button>
+        </div>
+      </div>
+
+      <!-- Titolo Stanze -->
+      <div class="flex items-center justify-between px-1">
+        <h3 class="text-sm font-mono uppercase tracking-wider text-slate-400">Seleziona Frequenza Radio</h3>
+        <span class="text-xs text-emerald-400 font-mono">● CANALI SEMPRE ATTIVI</span>
+      </div>
+
+      <!-- Lista delle 5 Stanze -->
+      <div id="rooms-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <!-- Popolata dinamicamente da JavaScript -->
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SCHERMATA 3: RADIO ATTIVA (WALKIE-TALKIE + CENTRALE ADMIN)          -->
+    <!-- =================================================================== -->
+    <section id="screen-radio" class="hidden flex-1 flex flex-col gap-4">
+
+      <!-- Intestazione Stanza Attiva -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span id="room-freq-badge" class="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[11px] font-bold">CH-01</span>
+            <span id="room-online-count" class="text-xs text-slate-400 font-mono">1 connesso</span>
+          </div>
+          <h2 id="active-room-title" class="text-xl font-extrabold text-white truncate mt-1">---</h2>
+        </div>
+
+        <button
+          id="btn-leave-room"
+          type="button"
+          class="px-3.5 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
+          </svg>
+          <span>Esci</span>
+        </button>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- PANNELLO CENTRALE OPERATIVA (SOLO IN STANZA AMMINISTRAZIONE)      -->
+      <!-- ================================================================= -->
+      <div id="admin-control-panel" class="hidden bg-slate-900/95 border border-amber-500/40 rounded-2xl p-4 shadow-xl space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+            <h3 class="text-xs sm:text-sm font-mono font-bold uppercase tracking-wider text-amber-300">
+              Stato Stanze in Tempo Reale
+            </h3>
+          </div>
+          <button
+            id="btn-admin-listen-all"
+            type="button"
+            class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
+            </svg>
+            <span id="btn-admin-listen-all-text">Ascolta Tutte</span>
+          </button>
+        </div>
+
+        <p class="text-[11px] text-slate-400 leading-relaxed">
+          Attiva <strong class="text-sky-300">Ascolta</strong> per sentire in diretta una sala, oppure usa <strong class="text-rose-300">Parla</strong> per intervenire direttamente nella stanza scelta (segue la modalità PTT o Mani Libere).
+        </p>
+
+        <!-- Griglia delle 4 sale monitorate -->
+        <div id="admin-rooms-grid" class="space-y-2.5">
+          <!-- Popolata dinamicamente -->
+        </div>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- CONSOLE WALKIE-TALKIE PRINCIPALE                                  -->
+      <!-- ================================================================= -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 flex flex-col items-center justify-between gap-5 shadow-2xl">
+
+        <!-- Banner Stato Trasmissione / Ricezione -->
+        <div id="tx-status-banner" class="w-full rounded-2xl bg-slate-950/90 border border-slate-800 px-4 py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span id="tx-led" class="w-3 h-3 rounded-full bg-slate-600 shrink-0"></span>
+            <span id="tx-status-text" class="text-sm font-mono font-bold text-slate-300 truncate">CANALE LIBERO — IN ASCOLTO</span>
+          </div>
+          <span id="dsp-badge" class="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300 shrink-0">
+            DSP ON
+          </span>
+        </div>
+
+        <!-- VU Meter Audio in tempo reale -->
+        <div class="w-full max-w-xs">
+          <div class="h-2.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800 p-0.5">
+            <div id="vu-meter-bar" class="h-full w-0 rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 transition-all duration-75"></div>
+          </div>
+        </div>
+
+        <!-- PULSANTE CENTRALE PUSH-TO-TALK / MANI LIBERE -->
+        <div id="ptt-wrapper" class="relative my-2 flex flex-col items-center">
+          <div class="ptt-ring"></div>
+          <button
+            id="btn-ptt"
+            type="button"
+            aria-label="Pulsante Push To Talk"
+            class="ptt-btn relative w-44 h-44 sm:w-48 sm:h-48 rounded-full border-4 border-slate-700 flex flex-col items-center justify-center gap-2 text-white cursor-pointer touch-none select-none focus:outline-none"
+          >
+            <svg id="ptt-mic-icon" class="w-12 h-12 text-slate-200 transition-colors" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
+            </svg>
+            <span id="ptt-main-label" class="text-xs font-mono font-extrabold tracking-widest uppercase text-slate-200">
+              TIENI PREMUTO
+            </span>
+            <span id="ptt-sub-label" class="text-[10px] font-mono text-slate-400">
+              o Barra Spaziatrice
+            </span>
+          </button>
+        </div>
+
+        <!-- CONTROLLI MODALITÀ & AUDIO DSP -->
+        <div class="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-800/80">
+          <!-- Toggle Mani Libere -->
+          <button
+            id="btn-toggle-handsfree"
+            type="button"
+            class="flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 transition cursor-pointer"
+          >
+            <div class="text-left">
+              <p class="text-xs font-bold text-white">Modalità Mani Libere</p>
+              <p class="text-[11px] text-slate-400">Premi per aprire / ripremi per chiudere</p>
+            </div>
+            <span id="handsfree-pill" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-mono text-[11px] font-bold">
+              OFF
+            </span>
+          </button>
+
+          <!-- Toggle Riduzione Rumore DSP -->
+          <button
+            id="btn-toggle-dsp"
+            type="button"
+            class="flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-emerald-500/40 transition cursor-pointer"
+          >
+            <div class="text-left">
+              <p class="text-xs font-bold text-white">Voce Cristallina (DSP)</p>
+              <p class="text-[11px] text-slate-400">Riduzione rumore di sottofondo</p>
+            </div>
+            <span id="dsp-pill" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-mono text-[11px] font-bold">
+              ON
+            </span>
+          </button>
+
+          <!-- Toggle Test Microfono (Loopback) -->
+          <button
+            id="btn-toggle-monitor"
+            type="button"
+            class="flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 transition cursor-pointer"
+          >
+            <div class="text-left">
+              <p class="text-xs font-bold text-white">Test Microfono</p>
+              <p class="text-[11px] text-slate-400">Ascolta la tua voce (usa cuffie)</p>
+            </div>
+            <span id="monitor-pill" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-mono text-[11px] font-bold">
+              OFF
+            </span>
+          </button>
+
+          <!-- Toggle Roger Beep -->
+          <button
+            id="btn-toggle-beep"
+            type="button"
+            class="flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-emerald-500/40 transition cursor-pointer"
+          >
+            <div class="text-left">
+              <p class="text-xs font-bold text-white">Roger Beep Radio</p>
+              <p class="text-[11px] text-slate-400">Segnale acustico inizio/fine voce</p>
+            </div>
+            <span id="beep-pill" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-mono text-[11px] font-bold">
+              ON
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- LISTA OPERATORI NELLA STANZA CORRENTE -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-xs font-mono uppercase tracking-wider text-slate-400">Operatori su questa frequenza</h3>
+          <span id="peers-badge" class="text-xs font-mono text-emerald-400">● Attivo</span>
+        </div>
+        <div id="room-operators-list" class="flex flex-wrap gap-2">
+          <!-- Popolata dinamicamente -->
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- MODALE PASSWORD PER STANZA AMMINISTRAZIONE                            -->
+  <!-- ===================================================================== -->
+  <div id="password-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-slate-900 border border-amber-500/40 rounded-3xl p-6 shadow-2xl">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+          </svg>
+        </div>
+        <div>
+          <h3 class="text-lg font-extrabold text-white">AMMINISTRAZIONE</h3>
+          <p class="text-xs text-slate-400">Canale protetto da codice di accesso</p>
+        </div>
+      </div>
+
+      <form id="password-form" class="space-y-4">
+        <div>
+          <input
+            id="admin-password-input"
+            type="password"
+            inputmode="numeric"
+            placeholder="Inserisci password..."
+            class="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/30 text-white font-mono text-center tracking-widest text-lg outline-none"
+            required
+          />
+          <p id="password-error" class="hidden text-xs text-rose-400 mt-2 text-center font-medium">
+            Password errata. Riprova.
+          </p>
+        </div>
+        <div class="flex gap-2.5">
+          <button
+            id="btn-cancel-password"
+            type="button"
+            class="flex-1 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition cursor-pointer"
+          >
+            Annulla
+          </button>
+          <button
+            type="submit"
+            class="flex-1 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition cursor-pointer"
+          >
+            Sblocca
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- CONTENITORE TOAST NOTIFICHE (SOSTITUISCE alert)                       -->
+  <!-- ===================================================================== -->
+  <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Contenitore nascosto per gli elementi audio WebRTC dei peer remoti -->
+  <div id="remote-audio-container" class="hidden"></div>
+
+  <!-- ===================================================================== -->
+  <!-- LOGICA APPLICATIVA COMPLETA (RETE CLOUD + WEBRTC + AUDIO DSP + ADMIN) -->
+  <!-- ===================================================================== -->
+  <script type="module">
+    /* =======================================================================
+     * 1. CONFIGURAZIONE STANZE E RETE CLOUD SEMPRE ONLINE
+     * ======================================================================= */
+    const ROOMS = [
+      { id: "sala_noemi",      name: "SALA NOEMI",      ch: "CH-01", protected: false, accent: "emerald" },
+      { id: "sala_fabiana",    name: "SALA FABIANA",    ch: "CH-02", protected: false, accent: "sky" },
+      { id: "sala_vesuvio",    name: "SALA VESUVIO",    ch: "CH-03", protected: false, accent: "orange" },
+      { id: "golden_lion",     name: "GOLDEN LION",     ch: "CH-04", protected: false, accent: "yellow" },
+      { id: "amministrazione", name: "AMMINISTRAZIONE", ch: "CH-05", protected: true,  accent: "amber" }
+    ];
+
+    const MONITORED_ROOMS = ROOMS.filter(r => r.id !== "amministrazione");
+    const ADMIN_PASSWORD = "001122";
+
+    // Servizio pub/sub cloud gratuito sempre attivo via HTTPS (nessun server locale necessario)
+    const NTFY_TOPIC = "radiocom_ptt_gruppo_7k9m2x4v_live";
+    const NTFY_BASE_URL = `https://ntfy.sh/${NTFY_TOPIC}`;
+
+    // Server STUN pubblici gratuiti per l'audio peer-to-peer WebRTC
+    const RTC_CONFIG = {
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "stun:stun.cloudflare.com:3478" }
+      ]
+    };
+
+    /* =======================================================================
+     * 2. STATO APPLICATIVO
+     * ======================================================================= */
+    const myId = "op_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36).slice(-4);
+
+    const state = {
+      operatorName: localStorage.getItem("radiocom_operator_name") || "",
+      currentRoom: null,
+      handsFreeMode: false,          // Se true: clic apre microfono, secondo clic chiude
+      dspEnabled: true,              // Filtro riduzione rumore + chiarezza vocale
+      monitorEnabled: false,         // Test microfono (loopback locale)
+      rogerBeepEnabled: true,        // Beep radio inizio/fine trasmissione
+      talkingTargetRoom: null,       // null = muto, oppure ID stanza verso cui sto parlando
+      adminListenRooms: new Set(),   // Stanze che Amministrazione sta ascoltando in diretta
+      peers: new Map(),              // peerId -> { id, name, room, talkingRoom, lastSeen }
+      rtcConnections: new Map(),     // peerId -> { pc, audioEl, room, pendingCandidates }
+      seenMsgIds: new Set(),         // Deduplicazione messaggi tra SSE e BroadcastChannel
+      cloudConnected: false,
+      eventSource: null,
+      bc: null
+    };
+
+    // Oggetti Web Audio API
+    const audio = {
+      ctx: null,
+      rawStream: null,
+      sourceNode: null,
+      dspGain: null,
+      bypassGain: null,
+      gateGain: null,
+      analyser: null,
+      monitorGain: null,
+      roomGains: {},     // roomId -> GainNode
+      roomDests: {},     // roomId -> MediaStreamAudioDestinationNode
+      vuFrameId: null
+    };
+
+    /* =======================================================================
+     * 3. RIFERIMENTI DOM
+     * ======================================================================= */
+    const el = {
+      authDot: document.getElementById("auth-dot"),
+      authStatusText: document.getElementById("auth-status-text"),
+
+      screenLogin: document.getElementById("screen-login"),
+      screenRooms: document.getElementById("screen-rooms"),
+      screenRadio: document.getElementById("screen-radio"),
+
+      loginForm: document.getElementById("login-form"),
+      operatorNameInput: document.getElementById("operator-name-input"),
+      userAvatarInitial: document.getElementById("user-avatar-initial"),
+      displayOperatorName: document.getElementById("display-operator-name"),
+      btnShareApp: document.getElementById("btn-share-app"),
+      btnChangeName: document.getElementById("btn-change-name"),
+      roomsList: document.getElementById("rooms-list"),
+
+      roomFreqBadge: document.getElementById("room-freq-badge"),
+      roomOnlineCount: document.getElementById("room-online-count"),
+      activeRoomTitle: document.getElementById("active-room-title"),
+      btnLeaveRoom: document.getElementById("btn-leave-room"),
+
+      adminControlPanel: document.getElementById("admin-control-panel"),
+      btnAdminListenAll: document.getElementById("btn-admin-listen-all"),
+      btnAdminListenAllText: document.getElementById("btn-admin-listen-all-text"),
+      adminRoomsGrid: document.getElementById("admin-rooms-grid"),
+
+      txLed: document.getElementById("tx-led"),
+      txStatusText: document.getElementById("tx-status-text"),
+      dspBadge: document.getElementById("dsp-badge"),
+      vuMeterBar: document.getElementById("vu-meter-bar"),
+      pttWrapper: document.getElementById("ptt-wrapper"),
+      btnPtt: document.getElementById("btn-ptt"),
+      pttMainLabel: document.getElementById("ptt-main-label"),
+      pttSubLabel: document.getElementById("ptt-sub-label"),
+
+      btnToggleHandsfree: document.getElementById("btn-toggle-handsfree"),
+      handsfreePill: document.getElementById("handsfree-pill"),
+      btnToggleDsp: document.getElementById("btn-toggle-dsp"),
+      dspPill: document.getElementById("dsp-pill"),
+      btnToggleMonitor: document.getElementById("btn-toggle-monitor"),
+      monitorPill: document.getElementById("monitor-pill"),
+      btnToggleBeep: document.getElementById("btn-toggle-beep"),
+      beepPill: document.getElementById("beep-pill"),
+
+      roomOperatorsList: document.getElementById("room-operators-list"),
+      remoteAudioContainer: document.getElementById("remote-audio-container"),
+
+      passwordModal: document.getElementById("password-modal"),
+      passwordForm: document.getElementById("password-form"),
+      adminPasswordInput: document.getElementById("admin-password-input"),
+      passwordError: document.getElementById("password-error"),
+      btnCancelPassword: document.getElementById("btn-cancel-password"),
+
+      toastContainer: document.getElementById("toast-container")
+    };
+
+    /* =======================================================================
+     * 4. UTILITY UI & NOTIFICHE TOAST
+     * ======================================================================= */
+    function showToast(message, type = "info") {
+      const colors = {
+        info: "bg-slate-800 border-slate-700 text-slate-100",
+        success: "bg-emerald-950/95 border-emerald-500/50 text-emerald-200",
+        warning: "bg-amber-950/95 border-amber-500/50 text-amber-200",
+        error: "bg-rose-950/95 border-rose-500/50 text-rose-200"
+      };
+      const toast = document.createElement("div");
+      toast.className = `px-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium shadow-xl backdrop-blur-md text-center transition-all duration-300 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      el.toastContainer.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        toast.style.transform = "translateY(8px)";
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function showScreen(name) {
+      el.screenLogin.classList.toggle("hidden", name !== "login");
+      el.screenRooms.classList.toggle("hidden", name !== "rooms");
+      el.screenRadio.classList.toggle("hidden", name !== "radio");
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function getRoomById(roomId) {
+      return ROOMS.find(r => r.id === roomId) || null;
+    }
+
+    /* =======================================================================
+     * 5. RETE CLOUD REALTIME (HTTPS SSE + FETCH VIA NTFY.SH + BROADCASTCHANNEL)
+     * ======================================================================= */
+    function setLocalFallbackStatus() {
+      el.authDot.className = "w-2.5 h-2.5 rounded-full bg-sky-400";
+      el.authStatusText.textContent = "Modalità Anteprima Locale";
+    }
+
+    function initRealtimeNetwork() {
+      // 1) BroadcastChannel per sincronizzazione istantanea tra schede dello stesso browser
+      try {
+        state.bc = new BroadcastChannel("radiocom_ptt_local_channel");
+        state.bc.onmessage = (ev) => {
+          if (ev.data) handleIncomingMessage(ev.data);
+        };
+      } catch (_) {}
+
+      // 2) Connessione Cloud HTTPS SSE (sempre online, gratuito, senza server locale)
+      try {
+        const es = new EventSource(`${NTFY_BASE_URL}/sse`);
+        state.eventSource = es;
+
+        es.onopen = () => {
+          state.cloudConnected = true;
+          el.authDot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+          el.authStatusText.textContent = "Rete Radio Online";
+          broadcastPresence();
+        };
+
+        es.onmessage = (event) => {
+          try {
+            const wrapper = JSON.parse(event.data);
+            if (wrapper && wrapper.event === "message" && wrapper.message) {
+              const payload = JSON.parse(wrapper.message);
+              handleIncomingMessage(payload);
+            }
+          } catch (_) {}
+        };
+
+        es.onerror = () => {
+          if (state.cloudConnected) {
+            state.cloudConnected = false;
+            el.authDot.className = "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse";
+            el.authStatusText.textContent = "Riconnessione rete radio...";
+          } else {
+            const isPublicHttps = window.location.protocol === "https:" && Boolean(window.location.hostname);
+            if (!isPublicHttps) {
+              try { es.close(); } catch (_) {}
+              state.eventSource = null;
+              setLocalFallbackStatus();
+            } else {
+              el.authDot.className = "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse";
+              el.authStatusText.textContent = "Connessione al cloud...";
+            }
+          }
+        };
+      } catch (_) {
+        setLocalFallbackStatus();
+      }
+
+      // Heartbeat presenza ogni 6 secondi + pulizia peer scaduti ogni 5 secondi
+      setInterval(() => {
+        if (state.operatorName) broadcastPresence();
+      }, 6000);
+
+      setInterval(pruneStalePeers, 5000);
+
+      // Notifica uscita alla chiusura scheda
+      window.addEventListener("beforeunload", () => {
+        if (state.operatorName) {
+          sendSignal("leave", null, {});
+        }
+      });
+    }
+
+    function sendSignal(type, target = null, data = {}) {
+      const msg = {
+        id: Math.random().toString(36).slice(2) + Date.now().toString(36),
+        from: myId,
+        name: state.operatorName || "Operatore",
+        room: state.currentRoom,
+        talkingRoom: state.talkingTargetRoom,
+        type,
+        target,
+        data,
+        ts: Date.now()
+      };
+
+      state.seenMsgIds.add(msg.id);
+      if (state.seenMsgIds.size > 400) {
+        const first = state.seenMsgIds.values().next().value;
+        state.seenMsgIds.delete(first);
+      }
+
+      // Invia localmente via BroadcastChannel
+      if (state.bc) {
+        try { state.bc.postMessage(msg); } catch (_) {}
+      }
+
+      // Invia sul cloud HTTPS se connesso o su HTTPS pubblico
+      if (state.cloudConnected || (window.location.protocol === "https:" && window.location.hostname)) {
+        try {
+          fetch(NTFY_BASE_URL, {
+            method: "POST",
+            body: JSON.stringify(msg),
+            keepalive: type === "leave"
+          }).catch(() => {});
+        } catch (_) {}
+      }
+    }
+
+    function broadcastPresence() {
+      sendSignal("presence", null, {});
+    }
+
+    function handleIncomingMessage(msg) {
+      if (!msg || !msg.id || msg.from === myId) return;
+      if (state.seenMsgIds.has(msg.id)) return;
+      state.seenMsgIds.add(msg.id);
+
+      // Se il messaggio è indirizzato a un altro peer specifico, ignoralo
+      if (msg.target && msg.target !== myId) return;
+
+      if (msg.type === "leave") {
+        state.peers.delete(msg.from);
+        closePeerConnection(msg.from);
+        refreshAllUi();
+        return;
+      }
+
+      // Aggiorna informazioni del peer
+      const prevPeer = state.peers.get(msg.from);
+      const roomChanged = prevPeer && prevPeer.room !== msg.room;
+
+      state.peers.set(msg.from, {
+        id: msg.from,
+        name: msg.name || "Operatore",
+        room: msg.room || null,
+        talkingRoom: msg.talkingRoom || null,
+        lastSeen: Date.now()
+      });
+
+      // Se il peer ha cambiato stanza, aggiorna il track audio inviato (utile per Admin)
+      if (roomChanged) {
+        updatePeerOutgoingTrack(msg.from, msg.room);
+      }
+
+      // Gestione segnali WebRTC
+      if (msg.type === "rtc_offer") {
+        handleRtcOffer(msg.from, msg.data);
+      } else if (msg.type === "rtc_answer") {
+        handleRtcAnswer(msg.from, msg.data);
+      } else if (msg.type === "rtc_ice") {
+        handleRtcIce(msg.from, msg.data);
+      } else if (msg.type === "presence") {
+        syncWebRTCPeers();
+      }
+
+      updateRemoteAudioVolumes();
+      refreshAllUi();
+    }
+
+    function pruneStalePeers() {
+      const now = Date.now();
+      let changed = false;
+      for (const [peerId, peer] of state.peers.entries()) {
+        if (now - peer.lastSeen > 18000) {
+          state.peers.delete(peerId);
+          closePeerConnection(peerId);
+          changed = true;
+        }
+      }
+      if (changed) refreshAllUi();
+    }
+
+    /* =======================================================================
+     * 6. MOTORE AUDIO WEB AUDIO API (RIDUZIONE RUMORE DSP + ROUTING PER STANZA)
+     * ======================================================================= */
+    function initAudioContextIfNeeded() {
+      if (!audio.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        audio.ctx = new AudioCtx();
+
+        // Crea un canale di destinazione audio dedicato per ciascuna delle 5 stanze
+        // Così Amministrazione può parlare in una stanza isolata senza farsi sentire nelle altre!
+        ROOMS.forEach(room => {
+          const gain = audio.ctx.createGain();
+          gain.gain.value = 0; // Muto di default
+          const dest = audio.ctx.createMediaStreamDestination();
+          gain.connect(dest);
+          audio.roomGains[room.id] = gain;
+          audio.roomDests[room.id] = dest;
+        });
+
+        // Nodo monitor per il Test Microfono
+        audio.monitorGain = audio.ctx.createGain();
+        audio.monitorGain.gain.value = 0;
+        audio.monitorGain.connect(audio.ctx.destination);
+      }
+
+      if (audio.ctx.state === "suspended") {
+        audio.ctx.resume().catch(() => {});
+      }
+    }
+
+    async function ensureMicrophoneReady() {
+      initAudioContextIfNeeded();
+      if (audio.rawStream) return true;
+
+      try {
+        audio.rawStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1
+          },
+          video: false
+        });
+
+        const ctx = audio.ctx;
+        audio.sourceNode = ctx.createMediaStreamSource(audio.rawStream);
+
+        // --- CATENA DSP VOCE CRISTALLINA ---
+        // 1. Filtro Passa-Alto (105 Hz): elimina rombi di fondo, vento, condizionatori
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.value = 105;
+        highpass.Q.value = 0.7;
+
+        // 2. Filtro Passa-Basso (7200 Hz): elimina fruscii acuti ad alta frequenza
+        const lowpass = ctx.createBiquadFilter();
+        lowpass.type = "lowpass";
+        lowpass.frequency.value = 7200;
+        lowpass.Q.value = 0.7;
+
+        // 3. Boost Presenza Vocale (2800 Hz +3.5 dB): rende le consonanti nitide e chiare
+        const presence = ctx.createBiquadFilter();
+        presence.type = "peaking";
+        presence.frequency.value = 2800;
+        presence.Q.value = 1.1;
+        presence.gain.value = 3.5;
+
+        // 4. Compressore Dinamico: livella il volume della voce
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -24;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 4;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.12;
+
+        // Selettore DSP ON vs Bypass
+        audio.dspGain = ctx.createGain();
+        audio.bypassGain = ctx.createGain();
+        audio.gateGain = ctx.createGain();
+        audio.gateGain.gain.value = 1;
+
+        audio.analyser = ctx.createAnalyser();
+        audio.analyser.fftSize = 256;
+
+        // Collegamento ramo DSP
+        audio.sourceNode.connect(highpass);
+        highpass.connect(lowpass);
+        lowpass.connect(presence);
+        presence.connect(compressor);
+        compressor.connect(audio.dspGain);
+
+        // Collegamento ramo Bypass
+        audio.sourceNode.connect(audio.bypassGain);
+
+        // Somma -> Noise Gate -> Analyser -> Destinazioni per Stanza + Monitor
+        audio.dspGain.connect(audio.gateGain);
+        audio.bypassGain.connect(audio.gateGain);
+        audio.gateGain.connect(audio.analyser);
+
+        ROOMS.forEach(room => {
+          audio.gateGain.connect(audio.roomGains[room.id]);
+        });
+        audio.gateGain.connect(audio.monitorGain);
+
+        applyDspRouting();
+        startVuAndNoiseGateLoop();
+        return true;
+      } catch (err) {
+        console.error("Errore microfono:", err);
+        showToast("Permesso microfono negato o non disponibile. Controlla le impostazioni del browser.", "error");
+        return false;
+      }
+    }
+
+    function applyDspRouting() {
+      if (!audio.ctx || !audio.dspGain || !audio.bypassGain) return;
+      const now = audio.ctx.currentTime;
+      audio.dspGain.gain.setTargetAtTime(state.dspEnabled ? 1 : 0, now, 0.02);
+      audio.bypassGain.gain.setTargetAtTime(state.dspEnabled ? 0 : 1, now, 0.02);
+    }
+
+    function startVuAndNoiseGateLoop() {
+      if (audio.vuFrameId) cancelAnimationFrame(audio.vuFrameId);
+      const buffer = new Uint8Array(audio.analyser.frequencyBinCount);
+
+      const tick = () => {
+        if (audio.analyser) {
+          audio.analyser.getByteTimeDomainData(buffer);
+          let sumSq = 0;
+          for (let i = 0; i < buffer.length; i++) {
+            const v = (buffer[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / buffer.length);
+
+          // Soft Noise Gate quando DSP è attivo: attenua il rumore nei momenti di silenzio
+          if (audio.gateGain && audio.ctx) {
+            const targetGate = state.dspEnabled
+              ? (rms > 0.014 ? 1.0 : 0.12)
+              : 1.0;
+            audio.gateGain.gain.setTargetAtTime(targetGate, audio.ctx.currentTime, 0.03);
+          }
+
+          // Aggiorna VU meter solo quando sto trasmettendo o in Test Microfono
+          const active = Boolean(state.talkingTargetRoom) || state.monitorEnabled;
+          const pct = active ? Math.min(100, Math.round(rms * 380)) : 0;
+          el.vuMeterBar.style.width = `${pct}%`;
+        }
+        audio.vuFrameId = requestAnimationFrame(tick);
+      };
+      audio.vuFrameId = requestAnimationFrame(tick);
+    }
+
+    function playRogerBeep(isStart = true) {
+      if (!state.rogerBeepEnabled) return;
+      try {
+        initAudioContextIfNeeded();
+        const ctx = audio.ctx;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(isStart ? 980 : 1320, now);
+        osc.frequency.setValueAtTime(isStart ? 1320 : 880, now + 0.055);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+      } catch (_) {}
+    }
+
+    /* =======================================================================
+     * 7. GESTIONE TRASMISSIONE PTT / MANI LIBERE / INTERFONO AMMINISTRAZIONE
+     * ======================================================================= */
+    async function startTalking(targetRoomId) {
+      if (!state.currentRoom || !targetRoomId) return;
+      if (state.talkingTargetRoom === targetRoomId) return;
+
+      const micOk = await ensureMicrophoneReady();
+      if (!micOk) return;
+
+      state.talkingTargetRoom = targetRoomId;
+      playRogerBeep(true);
+
+      // Apri il guadagno SOLO verso la stanza scelta
+      const now = audio.ctx.currentTime;
+      ROOMS.forEach(r => {
+        if (audio.roomGains[r.id]) {
+          audio.roomGains[r.id].gain.setTargetAtTime(r.id === targetRoomId ? 1 : 0, now, 0.015);
+        }
+      });
+
+      // Aggiorna anche il Test Microfono se attivo
+      if (audio.monitorGain) {
+        audio.monitorGain.gain.setTargetAtTime(state.monitorEnabled ? 0.85 : 0, now, 0.02);
+      }
+
+      broadcastPresence();
+      updatePttUi();
+      renderAdminPanel();
+    }
+
+    function stopTalking() {
+      if (!state.talkingTargetRoom) return;
+      state.talkingTargetRoom = null;
+      playRogerBeep(false);
+
+      if (audio.ctx) {
+        const now = audio.ctx.currentTime;
+        ROOMS.forEach(r => {
+          if (audio.roomGains[r.id]) {
+            audio.roomGains[r.id].gain.setTargetAtTime(0, now, 0.015);
+          }
+        });
+      }
+
+      broadcastPresence();
+      updatePttUi();
+      renderAdminPanel();
+    }
+
+    function updatePttUi() {
+      const talkingOwnRoom = state.talkingTargetRoom === state.currentRoom;
+      const talkingOtherRoom = state.talkingTargetRoom && state.talkingTargetRoom !== state.currentRoom;
+
+      el.pttWrapper.classList.toggle("ptt-transmitting", talkingOwnRoom);
+
+      if (talkingOwnRoom) {
+        el.pttMainLabel.textContent = state.handsFreeMode ? "PREMI PER CHIUDERE" : "IN TRASMISSIONE";
+        el.pttSubLabel.textContent = "Microfono Aperto";
+      } else if (state.handsFreeMode) {
+        el.pttMainLabel.textContent = "PREMI PER PARLARE";
+        el.pttSubLabel.textContent = "Modalità Mani Libere";
+      } else {
+        el.pttMainLabel.textContent = "TIENI PREMUTO";
+        el.pttSubLabel.textContent = "o Barra Spaziatrice";
+      }
+
+      // Banner stato superiore
+      if (talkingOwnRoom) {
+        el.txLed.className = "w-3 h-3 rounded-full bg-rose-500 animate-pulse shrink-0";
+        el.txStatusText.className = "text-sm font-mono font-bold text-rose-400 truncate";
+        el.txStatusText.textContent = "TRASMISSIONE IN CORSO (TU)";
+      } else if (talkingOtherRoom) {
+        const targetObj = getRoomById(state.talkingTargetRoom);
+        el.txLed.className = "w-3 h-3 rounded-full bg-rose-500 animate-pulse shrink-0";
+        el.txStatusText.className = "text-sm font-mono font-bold text-rose-400 truncate";
+        el.txStatusText.textContent = `INTERFONO ATTIVO → ${targetObj ? targetObj.name : ""}`;
+      } else {
+        // Verifica se un altro operatore sta parlando verso la mia stanza (o una stanza che ascolto in Admin)
+        const activeSpeakers = [];
+        for (const peer of state.peers.values()) {
+          if (!peer.talkingRoom) continue;
+          const isForMyRoom = peer.talkingRoom === state.currentRoom;
+          const isMonitoredByAdmin = state.currentRoom === "amministrazione" && state.adminListenRooms.has(peer.talkingRoom);
+          if (isForMyRoom || isMonitoredByAdmin) {
+            const rObj = getRoomById(peer.talkingRoom);
+            activeSpeakers.push(isMonitoredByAdmin && !isForMyRoom
+              ? `${peer.name} (${rObj ? rObj.name : ""})`
+              : peer.name);
+          }
+        }
+
+        if (activeSpeakers.length > 0) {
+          el.txLed.className = "w-3 h-3 rounded-full bg-emerald-400 animate-pulse shrink-0";
+          el.txStatusText.className = "text-sm font-mono font-bold text-emerald-300 truncate";
+          el.txStatusText.textContent = `IN RICEZIONE: ${activeSpeakers.join(", ")}`;
+        } else {
+          el.txLed.className = "w-3 h-3 rounded-full bg-slate-600 shrink-0";
+          el.txStatusText.className = "text-sm font-mono font-bold text-slate-300 truncate";
+          el.txStatusText.textContent = "CANALE LIBERO — IN ASCOLTO";
+        }
+      }
+    }
+
+    /* =======================================================================
+     * 8. MOTORE WEBRTC PEER-TO-PEER (AUDIO IN TEMPO REALE)
+     * ======================================================================= */
+    function shouldConnectToPeer(peer) {
+      if (!state.currentRoom || !peer || !peer.room) return false;
+      if (peer.room === state.currentRoom) return true;
+      // Amministrazione resta collegata a tutte le sale attive per ascolto e interfono istantaneo
+      if (state.currentRoom === "amministrazione" || peer.room === "amministrazione") return true;
+      return false;
+    }
+
+    function syncWebRTCPeers() {
+      // Chiudi connessioni non più necessarie
+      for (const peerId of Array.from(state.rtcConnections.keys())) {
+        const peer = state.peers.get(peerId);
+        if (!peer || !shouldConnectToPeer(peer)) {
+          closePeerConnection(peerId);
+        }
+      }
+
+      if (!state.currentRoom) return;
+
+      // Avvia connessioni verso i peer pertinenti (chi ha l'ID minore invia l'offer)
+      for (const peer of state.peers.values()) {
+        if (shouldConnectToPeer(peer) && !state.rtcConnections.has(peer.id)) {
+          if (myId < peer.id) {
+            createPeerConnection(peer.id, peer.room, true);
+          }
+        }
+      }
+    }
+
+    function createPeerConnection(peerId, peerRoom, isInitiator) {
+      initAudioContextIfNeeded();
+      if (state.rtcConnections.has(peerId)) return state.rtcConnections.get(peerId);
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const audioEl = document.createElement("audio");
+      audioEl.autoplay = true;
+      audioEl.playsInline = true;
+      el.remoteAudioContainer.appendChild(audioEl);
+
+      const conn = { pc, audioEl, room: peerRoom, pendingCandidates: [] };
+      state.rtcConnections.set(peerId, conn);
+
+      // Collega il canale audio dedicato alla stanza di quel peer
+      const targetDestRoom = peerRoom && audio.roomDests[peerRoom] ? peerRoom : state.currentRoom;
+      if (targetDestRoom && audio.roomDests[targetDestRoom]) {
+        const destStream = audio.roomDests[targetDestRoom].stream;
+        destStream.getTracks().forEach(track => pc.addTrack(track, destStream));
+      }
+
+      pc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+          audioEl.srcObject = event.streams[0];
+          audioEl.play().catch(() => {});
+          updateRemoteAudioVolumes();
+        }
+      };
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          sendSignal("rtc_ice", peerId, { candidate: event.candidate });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+          closePeerConnection(peerId);
+        }
+      };
+
+      if (isInitiator) {
+        pc.createOffer()
+          .then(offer => pc.setLocalDescription(offer))
+          .then(() => {
+            sendSignal("rtc_offer", peerId, { sdp: pc.localDescription });
+          })
+          .catch(() => {});
+      }
+
+      return conn;
+    }
+
+    async function handleRtcOffer(peerId, data) {
+      const peer = state.peers.get(peerId);
+      if (!peer || !shouldConnectToPeer(peer)) return;
+
+      const conn = createPeerConnection(peerId, peer.room, false);
+      try {
+        await conn.pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        while (conn.pendingCandidates.length > 0) {
+          const cand = conn.pendingCandidates.shift();
+          await conn.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        }
+        const answer = await conn.pc.createAnswer();
+        await conn.pc.setLocalDescription(answer);
+        sendSignal("rtc_answer", peerId, { sdp: conn.pc.localDescription });
+      } catch (_) {}
+    }
+
+    async function handleRtcAnswer(peerId, data) {
+      const conn = state.rtcConnections.get(peerId);
+      if (!conn) return;
+      try {
+        if (conn.pc.signalingState === "have-local-offer") {
+          await conn.pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          while (conn.pendingCandidates.length > 0) {
+            const cand = conn.pendingCandidates.shift();
+            await conn.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
+
+    async function handleRtcIce(peerId, data) {
+      const conn = state.rtcConnections.get(peerId);
+      if (!conn || !data || !data.candidate) return;
+      try {
+        if (conn.pc.remoteDescription) {
+          await conn.pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+        } else {
+          conn.pendingCandidates.push(data.candidate);
+        }
+      } catch (_) {}
+    }
+
+    function updatePeerOutgoingTrack(peerId, newRoom) {
+      const conn = state.rtcConnections.get(peerId);
+      if (!conn || !newRoom || !audio.roomDests[newRoom]) return;
+      conn.room = newRoom;
+      const newTrack = audio.roomDests[newRoom].stream.getAudioTracks()[0];
+      if (!newTrack) return;
+      const sender = conn.pc.getSenders().find(s => s.track && s.track.kind === "audio");
+      if (sender) {
+        sender.replaceTrack(newTrack).catch(() => {});
+      }
+    }
+
+    function closePeerConnection(peerId) {
+      const conn = state.rtcConnections.get(peerId);
+      if (!conn) return;
+      try { conn.pc.close(); } catch (_) {}
+      try { conn.audioEl.remove(); } catch (_) {}
+      state.rtcConnections.delete(peerId);
+    }
+
+    function closeAllPeerConnections() {
+      for (const peerId of Array.from(state.rtcConnections.keys())) {
+        closePeerConnection(peerId);
+      }
+    }
+
+    // Regola il mute/unmute dell'audio in ingresso in base alla stanza corrente e ai pulsanti "Ascolta" di Amministrazione
+    function updateRemoteAudioVolumes() {
+      for (const [peerId, conn] of state.rtcConnections.entries()) {
+        const peer = state.peers.get(peerId);
+        if (!peer || !conn.audioEl) continue;
+
+        let shouldHear = false;
+        if (state.currentRoom === "amministrazione") {
+          // In Amministrazione ascolti sempre i colleghi in Amministrazione + le sale con "Ascolta" attivo
+          shouldHear = (peer.room === "amministrazione") || state.adminListenRooms.has(peer.room);
+        } else {
+          // Nelle sale normali ascolti chi è nella tua sala + eventuali interventi da Amministrazione diretti alla tua sala
+          shouldHear = (peer.room === state.currentRoom) || (peer.room === "amministrazione");
+        }
+
+        conn.audioEl.muted = !shouldHear;
+      }
+    }
+
+    /* =======================================================================
+     * 9. RENDERING INTERFACCIA (5 STANZE, OPERATORI, CENTRALE AMMINISTRAZIONE)
+     * ======================================================================= */
+    function getOperatorsInRoom(roomId) {
+      const list = [];
+      if (state.currentRoom === roomId && state.operatorName) {
+        list.push({ id: myId, name: state.operatorName, isMe: true, talking: state.talkingTargetRoom === roomId });
+      }
+      for (const peer of state.peers.values()) {
+        if (peer.room === roomId) {
+          list.push({ id: peer.id, name: peer.name, isMe: false, talking: peer.talkingRoom === roomId });
+        }
+      }
+      return list;
+    }
+
+    function renderRoomsList() {
+      el.roomsList.innerHTML = "";
+      ROOMS.forEach(room => {
+        const ops = getOperatorsInRoom(room.id);
+        const isProtected = room.protected;
+
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = `group text-left p-4 rounded-2xl border transition active:scale-[0.98] cursor-pointer flex items-center justify-between gap-3 ${
+          isProtected
+            ? "bg-amber-950/20 hover:bg-amber-950/35 border-amber-500/40 sm:col-span-2"
+            : "bg-slate-900/90 hover:bg-slate-800/90 border-slate-800 hover:border-emerald-500/40"
+        }`;
+
+        card.innerHTML = `
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold ${
+                isProtected
+                  ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                  : "bg-slate-800 text-slate-300 border border-slate-700"
+              }">${room.ch}</span>
+              ${isProtected ? `<span class="text-[11px] text-amber-400 font-semibold">🔒 Protetta</span>` : ""}
+            </div>
+            <h4 class="text-base font-extrabold text-white truncate">${escapeHtml(room.name)}</h4>
+            <p class="text-xs text-slate-400 mt-0.5">
+              ${ops.length === 0 ? "Nessuno connesso" : `${ops.length} ${ops.length === 1 ? "operatore" : "operatori"} online`}
+            </p>
+          </div>
+          <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition ${
+            isProtected
+              ? "bg-amber-500/15 text-amber-300 group-hover:bg-amber-500 group-hover:text-slate-950"
+              : "bg-slate-800 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-slate-950"
+          }">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+            </svg>
+          </div>
+        `;
+
+        card.addEventListener("click", () => {
+          if (isProtected) {
+            openPasswordModal();
+          } else {
+            enterRoom(room.id);
+          }
+        });
+
+        el.roomsList.appendChild(card);
+      });
+    }
+
+    function renderActiveRoomOperators() {
+      if (!state.currentRoom) return;
+      const ops = getOperatorsInRoom(state.currentRoom);
+      el.roomOnlineCount.textContent = `${ops.length} ${ops.length === 1 ? "connesso" : "connessi"}`;
+
+      el.roomOperatorsList.innerHTML = "";
+      ops.forEach(op => {
+        const badge = document.createElement("div");
+        badge.className = `px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+          op.talking
+            ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
+            : "bg-slate-950/80 border-slate-800 text-slate-200"
+        }`;
+        badge.innerHTML = `
+          <span class="w-2 h-2 rounded-full ${op.talking ? "bg-emerald-400 animate-ping" : "bg-emerald-500"}"></span>
+          <span>${escapeHtml(op.name)}${op.isMe ? " (Tu)" : ""}</span>
+        `;
+        el.roomOperatorsList.appendChild(badge);
+      });
+    }
+
+    function renderAdminPanel() {
+      const isAdmin = state.currentRoom === "amministrazione";
+      el.adminControlPanel.classList.toggle("hidden", !isAdmin);
+      if (!isAdmin) return;
+
+      // Stato pulsante "Ascolta Tutte"
+      const allListening = MONITORED_ROOMS.every(r => state.adminListenRooms.has(r.id));
+      el.btnAdminListenAllText.textContent = allListening ? "Silenzia Tutte" : "Ascolta Tutte";
+      el.btnAdminListenAll.className = allListening
+        ? "px-3 py-1.5 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/50 text-xs font-bold text-sky-200 transition flex items-center gap-1.5 cursor-pointer"
+        : "px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition flex items-center gap-1.5 cursor-pointer";
+
+      el.adminRoomsGrid.innerHTML = "";
+
+      MONITORED_ROOMS.forEach(room => {
+        const ops = getOperatorsInRoom(room.id);
+        const speakingOp = ops.find(o => o.talking);
+        const isListening = state.adminListenRooms.has(room.id);
+        const isAdminTalkingHere = state.talkingTargetRoom === room.id;
+
+        const row = document.createElement("div");
+        row.className = `rounded-2xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition ${
+          isAdminTalkingHere
+            ? "bg-rose-950/35 border-rose-500/60"
+            : speakingOp
+              ? "bg-emerald-950/30 border-emerald-500/40"
+              : "bg-slate-950/75 border-slate-800"
+        }`;
+
+        // Info stanza + nomi operatori
+        const infoDiv = document.createElement("div");
+        infoDiv.className = "min-w-0 flex-1";
+        const namesText = ops.length > 0
+          ? ops.map(o => escapeHtml(o.name)).join(", ")
+          : "Nessun operatore in sala";
+
+        infoDiv.innerHTML = `
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-sm text-white">${escapeHtml(room.name)}</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+              ops.length > 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"
+            }">${ops.length} ${ops.length === 1 ? "online" : "online"}</span>
+            ${speakingOp ? `<span class="text-[11px] font-mono text-emerald-300 animate-pulse">● Parla: ${escapeHtml(speakingOp.name)}</span>` : ""}
+          </div>
+          <p class="text-[11px] text-slate-400 truncate mt-0.5">${namesText}</p>
+        `;
+
+        // Controlli Ascolta + Parla
+        const actionsDiv = document.createElement("div");
+        actionsDiv.className = "flex items-center gap-2 shrink-0";
+
+        // Pulsante Ascolta
+        const btnListen = document.createElement("button");
+        btnListen.type = "button";
+        btnListen.className = `px-3 py-2 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+          isListening
+            ? "bg-sky-500/25 border-sky-400 text-sky-200 shadow-sm shadow-sky-900/50"
+            : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300"
+        }`;
+        btnListen.innerHTML = `
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
+          </svg>
+          <span>${isListening ? "In Ascolto" : "Ascolta"}</span>
+        `;
+        btnListen.addEventListener("click", () => {
+          initAudioContextIfNeeded();
+          if (state.adminListenRooms.has(room.id)) {
+            state.adminListenRooms.delete(room.id);
+          } else {
+            state.adminListenRooms.add(room.id);
+          }
+          updateRemoteAudioVolumes();
+          updatePttUi();
+          renderAdminPanel();
+        });
+
+        // Pulsante Microfono (Interfono diretto verso questa sala)
+        const btnTalk = document.createElement("button");
+        btnTalk.type = "button";
+        btnTalk.className = `px-3 py-2 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer touch-none select-none ${
+          isAdminTalkingHere
+            ? "bg-rose-600 border-rose-400 text-white shadow-lg shadow-rose-900/60"
+            : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-rose-300"
+        }`;
+        btnTalk.innerHTML = `
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
+          </svg>
+          <span>${isAdminTalkingHere ? "In Onda" : "Parla"}</span>
+        `;
+
+        // Comportamento identico al PTT / Mani Libere
+        btnTalk.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          if (state.handsFreeMode) {
+            if (state.talkingTargetRoom === room.id) {
+              stopTalking();
+            } else {
+              startTalking(room.id);
+            }
+          } else {
+            btnTalk.setPointerCapture(e.pointerId);
+            startTalking(room.id);
+          }
+        });
+        btnTalk.addEventListener("pointerup", () => {
+          if (!state.handsFreeMode && state.talkingTargetRoom === room.id) {
+            stopTalking();
+          }
+        });
+        btnTalk.addEventListener("pointercancel", () => {
+          if (!state.handsFreeMode && state.talkingTargetRoom === room.id) {
+            stopTalking();
+          }
+        });
+
+        actionsDiv.appendChild(btnListen);
+        actionsDiv.appendChild(btnTalk);
+        row.appendChild(infoDiv);
+        row.appendChild(actionsDiv);
+        el.adminRoomsGrid.appendChild(row);
+      });
+    }
+
+    function refreshAllUi() {
+      renderRoomsList();
+      renderActiveRoomOperators();
+      renderAdminPanel();
+      updatePttUi();
+    }
+
+    /* =======================================================================
+     * 10. INGRESSO / USCITA STANZE E MODALE PASSWORD
+     * ======================================================================= */
+    async function enterRoom(roomId) {
+      const room = getRoomById(roomId);
+      if (!room) return;
+
+      initAudioContextIfNeeded();
+      state.currentRoom = roomId;
+      state.talkingTargetRoom = null;
+      state.adminListenRooms.clear();
+
+      el.roomFreqBadge.textContent = room.ch;
+      el.activeRoomTitle.textContent = room.name;
+
+      showScreen("radio");
+      broadcastPresence();
+      syncWebRTCPeers();
+      updateRemoteAudioVolumes();
+      refreshAllUi();
+
+      showToast(`Connesso a ${room.name}`, "success");
+    }
+
+    function leaveRoom() {
+      stopTalking();
+      state.currentRoom = null;
+      state.adminListenRooms.clear();
+      closeAllPeerConnections();
+      broadcastPresence();
+      showScreen("rooms");
+      refreshAllUi();
+    }
+
+    function openPasswordModal() {
+      el.adminPasswordInput.value = "";
+      el.passwordError.classList.add("hidden");
+      el.passwordModal.classList.remove("hidden");
+      setTimeout(() => el.adminPasswordInput.focus(), 50);
+    }
+
+    function closePasswordModal() {
+      el.passwordModal.classList.add("hidden");
+    }
+
+    /* =======================================================================
+     * 11. EVENT LISTENERS INTERFACCIA
+     * ======================================================================= */
+    // Login Operatore
+    el.loginForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = el.operatorNameInput.value.trim();
+      if (!name) return;
+
+      state.operatorName = name;
+      localStorage.setItem("radiocom_operator_name", name);
+      el.displayOperatorName.textContent = name;
+      el.userAvatarInitial.textContent = name.charAt(0).toUpperCase();
+
+      showScreen("rooms");
+      broadcastPresence();
+      refreshAllUi();
+    });
+
+    // Cambia nome
+    el.btnChangeName.addEventListener("click", () => {
+      showScreen("login");
+      el.operatorNameInput.value = state.operatorName;
+      el.operatorNameInput.focus();
+    });
+
+    // Invita Amici / Condividi link GitHub Pages
+    el.btnShareApp.addEventListener("click", async () => {
+      const shareUrl = window.location.href;
+      if (navigator.share && window.location.protocol === "https:") {
+        try {
+          await navigator.share({
+            title: "RadioCom PTT — Walkie-Talkie Online",
+            text: "Entra nel nostro Walkie-Talkie online!",
+            url: shareUrl
+          });
+          return;
+        } catch (_) {}
+      }
+      try {
+        const tempInput = document.createElement("textarea");
+        tempInput.value = shareUrl;
+        tempInput.style.position = "fixed";
+        tempInput.style.opacity = "0";
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        document.execCommand("copy");
+        document.body.removeChild(tempInput);
+        showToast("Link copiato! Incollalo su WhatsApp o Telegram per invitare i tuoi amici.", "success");
+      } catch (_) {
+        showToast("Copia l'indirizzo dalla barra del browser per condividerlo.", "info");
+      }
+    });
+
+    // Modale Password AMMINISTRAZIONE
+    el.passwordForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (el.adminPasswordInput.value.trim() === ADMIN_PASSWORD) {
+        closePasswordModal();
+        enterRoom("amministrazione");
+      } else {
+        el.passwordError.classList.remove("hidden");
+        el.adminPasswordInput.value = "";
+        el.adminPasswordInput.focus();
+      }
+    });
+
+    el.btnCancelPassword.addEventListener("click", closePasswordModal);
+    el.passwordModal.addEventListener("click", (e) => {
+      if (e.target === el.passwordModal) closePasswordModal();
+    });
+
+    // Esci dalla stanza
+    el.btnLeaveRoom.addEventListener("click", leaveRoom);
+
+    // Pulsante "Ascolta Tutte" in Amministrazione
+    el.btnAdminListenAll.addEventListener("click", () => {
+      initAudioContextIfNeeded();
+      const allListening = MONITORED_ROOMS.every(r => state.adminListenRooms.has(r.id));
+      if (allListening) {
+        state.adminListenRooms.clear();
+      } else {
+        MONITORED_ROOMS.forEach(r => state.adminListenRooms.add(r.id));
+      }
+      updateRemoteAudioVolumes();
+      updatePttUi();
+      renderAdminPanel();
+    });
+
+    // Pulsante PTT Centrale (Mouse + Touch unificati tramite Pointer Events)
+    el.btnPtt.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      if (!state.currentRoom) return;
+
+      if (state.handsFreeMode) {
+        // In Mani Libere: un clic apre il microfono, un altro clic lo chiude
+        if (state.talkingTargetRoom === state.currentRoom) {
+          stopTalking();
+        } else {
+          startTalking(state.currentRoom);
+        }
+      } else {
+        el.btnPtt.setPointerCapture(e.pointerId);
+        startTalking(state.currentRoom);
+      }
+    });
+
+    el.btnPtt.addEventListener("pointerup", () => {
+      if (!state.handsFreeMode && state.talkingTargetRoom === state.currentRoom) {
+        stopTalking();
+      }
+    });
+
+    el.btnPtt.addEventListener("pointercancel", () => {
+      if (!state.handsFreeMode && state.talkingTargetRoom === state.currentRoom) {
+        stopTalking();
+      }
+    });
+
+    // Supporto Barra Spaziatrice su PC
+    window.addEventListener("keydown", (e) => {
+      if (e.code !== "Space" || e.repeat || !state.currentRoom) return;
+      if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+      e.preventDefault();
+      if (state.handsFreeMode) {
+        if (state.talkingTargetRoom === state.currentRoom) stopTalking();
+        else startTalking(state.currentRoom);
+      } else {
+        startTalking(state.currentRoom);
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.code !== "Space" || !state.currentRoom) return;
+      if (!state.handsFreeMode && state.talkingTargetRoom === state.currentRoom) {
+        stopTalking();
+      }
+    });
+
+    // Toggle Modalità Mani Libere (NON apre subito il microfono!)
+    el.btnToggleHandsfree.addEventListener("click", () => {
+      state.handsFreeMode = !state.handsFreeMode;
+      el.handsfreePill.textContent = state.handsFreeMode ? "ON" : "OFF";
+      el.handsfreePill.className = state.handsFreeMode
+        ? "px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 font-mono text-[11px] font-bold"
+        : "px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-mono text-[11px] font-bold";
+      el.btnToggleHandsfree.className = state.handsFreeMode
+        ? "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-amber-500/40 transition cursor-pointer"
+        : "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 transition cursor-pointer";
+      updatePttUi();
+      showToast(
+        state.handsFreeMode
+          ? "Mani Libere attiva: premi una volta per parlare e ripremi per chiudere."
+          : "Modalità Push-To-Talk attiva: tieni premuto per parlare.",
+        "info"
+      );
+    });
+
+    // Toggle Voce Cristallina (DSP)
+    el.btnToggleDsp.addEventListener("click", () => {
+      state.dspEnabled = !state.dspEnabled;
+      applyDspRouting();
+      el.dspPill.textContent = state.dspEnabled ? "ON" : "OFF";
+      el.dspPill.className = state.dspEnabled
+        ? "px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-mono text-[11px] font-bold"
+        : "px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-mono text-[11px] font-bold";
+      el.btnToggleDsp.className = state.dspEnabled
+        ? "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-emerald-500/40 transition cursor-pointer"
+        : "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 transition cursor-pointer";
+      el.dspBadge.textContent = state.dspEnabled ? "DSP ON" : "DSP OFF";
+      el.dspBadge.className = state.dspEnabled
+        ? "px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300 shrink-0"
+        : "px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[10px] font-mono font-bold text-slate-400 shrink-0";
+    });
+
+    // Toggle Test Microfono (Loopback locale)
+    el.btnToggleMonitor.addEventListener("click", async () => {
+      if (!state.monitorEnabled) {
+        const ok = await ensureMicrophoneReady();
+        if (!ok) return;
+      }
+      state.monitorEnabled = !state.monitorEnabled;
+      if (audio.monitorGain && audio.ctx) {
+        audio.monitorGain.gain.setTargetAtTime(state.monitorEnabled ? 0.85 : 0, audio.ctx.currentTime, 0.02);
+      }
+      el.monitorPill.textContent = state.monitorEnabled ? "ON" : "OFF";
+      el.monitorPill.className = state.monitorEnabled
+        ? "px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-mono text-[11px] font-bold"
+        : "px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-mono text-[11px] font-bold";
+      el.btnToggleMonitor.className = state.monitorEnabled
+        ? "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-sky-500/40 transition cursor-pointer"
+        : "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 transition cursor-pointer";
+    });
+
+    // Toggle Roger Beep
+    el.btnToggleBeep.addEventListener("click", () => {
+      state.rogerBeepEnabled = !state.rogerBeepEnabled;
+      el.beepPill.textContent = state.rogerBeepEnabled ? "ON" : "OFF";
+      el.beepPill.className = state.rogerBeepEnabled
+        ? "px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-mono text-[11px] font-bold"
+        : "px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-mono text-[11px] font-bold";
+      el.btnToggleBeep.className = state.rogerBeepEnabled
+        ? "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-emerald-500/40 transition cursor-pointer"
+        : "flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-slate-800 transition cursor-pointer";
+    });
+
+    /* =======================================================================
+     * 12. AVVIO APPLICAZIONE
+     * ======================================================================= */
+    window.addEventListener("load", () => {
+      if (state.operatorName) {
+        el.operatorNameInput.value = state.operatorName;
+      }
+      showScreen("login");
+      renderRoomsList();
+      initRealtimeNetwork();
+    });
+  </script>
+</body>
+</html>
